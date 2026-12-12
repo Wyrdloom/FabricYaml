@@ -1,0 +1,15 @@
+[package]
+name = "fabric_yaml"
+version = "0.1.1"
+license = "MIT OR Apache-2.0"
+edition = "2024"
+description = "Fabric's own YAML 1.2 reader: values with their lines, every scalar style, anchors and aliases within limits."
+repository = "https://github.com/Wyrdloom/FabricYaml"
+keywords = ["yaml", "parser", "config", "sublime-syntax"]
+# Task Proxy pages and the scripts that publish it, not part of the crate
+exclude = [".taskproxy/", "PowerShell/", "tests/powershell/"]
+categories = ["parser-implementations", "encoding"]
+
+[lib]
+name = "fabric_yaml"
+path = "src/lib.rs"

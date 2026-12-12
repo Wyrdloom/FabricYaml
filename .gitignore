@@ -1,0 +1,5 @@
+/target
+# What a failed Publish printed (PowerShell/Publish.ps1)
+/.logs/
+# This machine only: the Fabric crates beside this repository in place of crates.io's
+/.cargo/

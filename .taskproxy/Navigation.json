@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Fabric Yaml",
+    "icon": "file-lines|bordered",
+    "url": "/a04cd535-1d33-45ed-99e5-5c6f62930ae8",
+    "children": null
+  },
+  {
+    "name": "Publish",
+    "icon": "package",
+    "url": "/e18ee936-5cc4-46bd-af70-2506f50dd60b",
+    "children": null
+  }
+]

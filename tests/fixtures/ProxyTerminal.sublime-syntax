@@ -1,0 +1,81 @@
+%YAML 1.2
+---
+# Proxy Terminal's language (`proxsh`) for the editor and page blocks (src/services/highlight.rs), written for syntect's
+# pure-Rust regex. It names scopes the way Sublime Text's syntaxes do, which highlight.rs sorts into its few classes.
+name: Proxy Terminal
+file_extensions: [proxsh]
+first_line_match: '^#!.*\bproxsh\b'
+scope: source.proxsh
+
+variables:
+  name: '[A-Za-z_][A-Za-z0-9_]*'
+  command: '\^?[A-Za-z_./~][A-Za-z0-9_./~:-]*'
+
+contexts:
+  main:
+    - include: comments
+    - include: strings
+    - include: variables
+    - match: '\b(let|global|export|unset|if|else|for|in|while|loop|switch|case|default|fn|params|try|catch|finally|throw|return|exit|break|continue)\b'
+      scope: keyword.control.proxy
+    - match: '\b(eqi|nei|lti|gti|lei|gei|ini|not-ini|not-in)\b'
+      scope: keyword.operator.word.proxy
+    - match: '\b(true|false|null)\b'
+      scope: constant.language.proxy
+    - match: '\b(0x[0-9A-Fa-f]+|\d+(\.\d+)?([eE][+-]?\d+)?)\b'
+      scope: constant.numeric.proxy
+    # (A command: the first word of a line, or the word after |, &&, || or ;)
+    - match: '^(\s*)({{command}})'
+      captures:
+        2: support.function.proxy
+    - match: '(\|\||&&|\||;)(\s*)({{command}})'
+      captures:
+        1: keyword.operator.proxy
+        3: support.function.proxy
+    - match: '(?<![\w$-])--?[A-Za-z][A-Za-z0-9-]*'
+      scope: variable.parameter.proxy
+    - match: '(==|!=|<=|>=|=~|!~|\+=|-=|\*=|/=|&&|\|\||[-+*/%<>=!|]|2>&1|&>|\.\.)'
+      scope: keyword.operator.proxy
+    - match: '[{}()\[\];,.:]'
+      scope: punctuation.proxy
+
+  comments:
+    - match: '(^|(?<=\s))#.*$'
+      scope: comment.line.proxy
+
+  variables:
+    - match: '\$\{[^}]*\}'
+      scope: variable.other.readwrite.proxy
+    - match: '\$(\?|[0-9]+|{{name}})'
+      scope: variable.other.readwrite.proxy
+
+  strings:
+    - match: '"'
+      scope: punctuation.definition.string.begin.proxy
+      push:
+        - meta_scope: string.quoted.double.proxy
+        - match: '\\(u\{[0-9A-Fa-f]+\}|.)'
+          scope: constant.character.escape.proxy
+        - match: '"'
+          scope: punctuation.definition.string.end.proxy
+          pop: true
+        - include: interpolation
+    - match: "'"
+      scope: punctuation.definition.string.begin.proxy
+      push:
+        - meta_scope: string.quoted.single.proxy
+        - match: "'"
+          scope: punctuation.definition.string.end.proxy
+          pop: true
+
+  interpolation:
+    - match: '\$\('
+      scope: punctuation.section.interpolation.begin.proxy
+      push:
+        - clear_scopes: 1
+        - meta_scope: meta.interpolation.proxy
+        - match: '\)'
+          scope: punctuation.section.interpolation.end.proxy
+          pop: true
+        - include: main
+    - include: variables
