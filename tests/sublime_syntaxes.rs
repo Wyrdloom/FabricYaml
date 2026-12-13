@@ -1,4 +1,4 @@
-//! Real Sublime Text syntax definitions read as Fabric Highlight reads them.
+//! Real Sublime Text syntax definitions read as Fabric Highlighter reads them.
 
 /// This crate's folder, as Cargo names it when the tests run (not where they were built: a checkout that moved is
 /// read where it is now).
