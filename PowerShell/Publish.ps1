@@ -103,9 +103,8 @@ function Invoke-Together([object[]]$Checks) {
         foreach ($check in $Checks) { Write-Host "== $($check.Name)" -ForegroundColor Cyan }
         return
     }
-    # PowerShell for them: pwsh where it's installed, else Proxy Terminal's proxsh, else this one
+    # PowerShell for them: pwsh where it's installed, else this one
     $shell = (Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-    if (-not $shell) { $shell = (Get-Command proxsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
     if (-not $shell) { $shell = (Get-Process -Id $PID).Path }
     $work = [System.IO.Directory]::CreateTempSubdirectory('publish-checks-').FullName
     $here = $root
