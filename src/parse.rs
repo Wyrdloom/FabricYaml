@@ -13,7 +13,32 @@ pub struct Parser {
     /// Values made so far, aliases counted as the size of what they copy.
     nodes: u64,
     /// Each anchor's value and its size.
-    anchors: HashMap<String, (Yaml, u64)>,
+    anchors: HashMap<String, (Yaml, Size)>,
+    /// Bytes copied for anchors and aliases so far.
+    copied: usize,
+}
+
+/// The most bytes anchors and aliases copy: a long text or a big list copied many times over is few values and little
+/// to read, but more than any computer's memory.
+const MOST_COPIED: usize = 256 * 1024 * 1024;
+
+/// What a value comes to: how many values, how deep they nest, and about how many bytes they take.
+#[derive(Clone, Copy, Default)]
+struct Size {
+    nodes: u64,
+    depth: usize,
+    bytes: usize,
+}
+
+/// A value's depth and bytes. (As deep as the most depth at most, which the reader itself nests as deep as)
+fn measure(yaml: &Yaml) -> (usize, usize) {
+    let own = std::mem::size_of::<Yaml>();
+    match &yaml.value {
+        Value::Str(text) => (0, own + text.len()),
+        Value::Seq(items) => items.iter().map(measure).fold((1, own), |(depth, bytes), (d, b)| (depth.max(d + 1), bytes + b)),
+        Value::Map(entries) => entries.iter().flat_map(|(k, v)| [measure(k), measure(v)]).fold((1, own), |(depth, bytes), (d, b)| (depth.max(d + 1), bytes + b)),
+        _ => (0, own),
+    }
 }
 
 /// A scalar's text, and whether it was written plainly (then null, bools and numbers are read from it).
@@ -40,7 +65,7 @@ impl Parser {
         let chars: Vec<char> = text.chars().collect();
         let mut line_starts = vec![0];
         line_starts.extend(chars.iter().enumerate().filter(|(_, c)| **c == '\n').map(|(i, _)| i + 1));
-        Parser { chars, pos: 0, line_starts, options, nodes: 0, anchors: HashMap::new() }
+        Parser { chars, pos: 0, line_starts, options, nodes: 0, anchors: HashMap::new(), copied: 0 }
     }
 
     // ---- Where the reader is ----
@@ -195,14 +220,25 @@ impl Parser {
         Ok(self.chars[from..self.pos].iter().collect())
     }
 
-    fn alias(&mut self) -> Result<Yaml, Error> {
+    fn copy(&mut self, bytes: usize) -> Result<(), Error> {
+        self.copied = self.copied.saturating_add(bytes);
+        if self.copied > MOST_COPIED {
+            return Err(self.error(format!("its anchors and aliases copy more than {} MB", MOST_COPIED / (1024 * 1024))));
+        }
+        Ok(())
+    }
+
+    fn alias(&mut self, depth: usize) -> Result<Yaml, Error> {
         let start = self.pos;
         self.pos += 1;
         let name = self.name()?;
-        let Some((value, size)) = self.anchors.get(&name).cloned() else {
+        let Some(size) = self.anchors.get(&name).map(|(_, size)| *size) else {
             return Err(self.error_at(start, format!("*{name} names no anchor before it")));
         };
-        self.count(size)?;
+        self.count(size.nodes)?;
+        self.check_depth(depth + size.depth)?;
+        self.copy(size.bytes)?;
+        let value = self.anchors[&name].0.clone();
         let (line, column) = self.line_col(start);
         Ok(Yaml { line, column, ..value })
     }
@@ -233,10 +269,13 @@ impl Parser {
         }
     }
 
-    fn keep_anchor(&mut self, anchor: Option<String>, node: &Yaml, before: u64) {
+    fn keep_anchor(&mut self, anchor: Option<String>, node: &Yaml, before: u64) -> Result<(), Error> {
         if let Some(name) = anchor {
-            self.anchors.insert(name, (node.clone(), self.nodes - before));
+            let (depth, bytes) = measure(node);
+            self.copy(bytes)?;
+            self.anchors.insert(name, (node.clone(), Size { nodes: self.nodes - before, depth, bytes }));
         }
+        Ok(())
     }
 
     // ---- Documents ----
@@ -294,7 +333,7 @@ impl Parser {
                 });
                 if !goes_on {
                     let node = self.scalar((String::new(), true), tag.as_deref(), start)?;
-                    self.keep_anchor(anchor, &node, before);
+                    self.keep_anchor(anchor, &node, before)?;
                     return Ok(node);
                 }
                 self.pos += below.unwrap_or(0);
@@ -312,7 +351,7 @@ impl Parser {
         let col = self.col();
         let c = self.ch();
         let node = match c {
-            Some('*') => self.alias()?,
+            Some('*') => self.alias(depth)?,
             Some('-') if blank(self.at(self.pos + 1)) => {
                 let value = self.block_seq(col, depth)?;
                 self.node(value, start)?
@@ -339,7 +378,7 @@ impl Parser {
                 self.scalar((text, true), tag.as_deref(), start)?
             }
         };
-        self.keep_anchor(anchor, &node, before);
+        self.keep_anchor(anchor, &node, before)?;
         Ok(node)
     }
 
@@ -471,7 +510,7 @@ impl Parser {
                 let text = self.quoted()?;
                 self.scalar((text, false), tag.as_deref(), start)?
             }
-            Some('*') => self.alias()?,
+            Some('*') => self.alias(depth + 1)?,
             Some('[' | '{') => self.flow_node(depth + 1)?,
             _ => {
                 let from = self.pos;
@@ -485,7 +524,7 @@ impl Parser {
                 self.scalar((text.trim_end().to_string(), true), tag.as_deref(), from)?
             }
         };
-        self.keep_anchor(anchor, &key, before);
+        self.keep_anchor(anchor, &key, before)?;
         self.skip_space();
         if self.ch() != Some(':') {
             return Err(self.error("a mapping's key needs a : after it"));
@@ -805,7 +844,7 @@ impl Parser {
         let before = self.nodes;
         let at = self.pos;
         let node = match self.ch() {
-            Some('*') => self.alias()?,
+            Some('*') => self.alias(depth)?,
             Some('[') => {
                 let value = self.flow_seq(depth)?;
                 self.node(value, at)?
@@ -834,7 +873,7 @@ impl Parser {
                 self.scalar((text, true), tag.as_deref(), at)?
             }
         };
-        self.keep_anchor(anchor, &node, before);
+        self.keep_anchor(anchor, &node, before)?;
         Ok(node)
     }
 
@@ -1010,6 +1049,26 @@ mod tests {
         let err = load_with(bomb, Options { most_nodes: 50_000, most_depth: 200 }).unwrap_err();
         assert!(err.message.contains("aliases"), "{err}");
         assert!(load_with(bomb, Options { most_nodes: 200_000, most_depth: 200 }).is_ok());
+    }
+
+    /// A long text or list copied many times is few values, but its bytes are counted; anchors around it copy it too.
+    #[test]
+    fn aliases_and_anchors_that_copy_too_many_bytes_are_refused() {
+        let long = format!("a: &a {}\nb:\n{}", "x".repeat(1_000_000), "  - *a\n".repeat(5_000));
+        assert!(load(&long).unwrap_err().message.contains("copy more than"));
+        let around: String = (0..190).map(|n| format!("&a{n} [")).collect();
+        let list = format!("{around}{}{}", "x, ".repeat(200_000), "]".repeat(190));
+        assert!(load(&list).unwrap_err().message.contains("copy more than"));
+        let few = format!("a: &a {}\nb: [*a, *a]\n", "x".repeat(1_000_000));
+        assert!(load(&few).is_ok());
+    }
+
+    /// An alias counts as deep as what it names is, however few values that makes.
+    #[test]
+    fn aliases_nested_too_deep_are_refused() {
+        let lines = |n: usize| (1..=n).fold(String::from("a0: &a0 x\n"), |text, n| text + &format!("a{n}: &a{n} {}*a{}{}\n", "[".repeat(50), n - 1, "]".repeat(50)));
+        assert!(load(&lines(3)).is_ok());
+        assert!(load(&lines(5)).unwrap_err().message.contains("nested deeper"));
     }
 
     #[test]
